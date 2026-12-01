@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Run ONE iOS persona on this Mac against a local OpenAI-compatible server (LM Studio).
+# The GitHub workflow cannot do this: its runners cannot reach your localhost, and a
+# private app repo is not checked out there.
+# Usage: bash scripts/run_local_ios.sh <persona> <path/to/Simulator/App.app>
+# Env:   MODEL (LM Studio model id, default thinkingmachines_inkling-2-mini)
+#        LLM_BASE_URL (default http://localhost:1234/v1)
+# Needs: Xcode, axe (brew install cameroncooke/axe/axe), Pillow (.venv or system python).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PERSONA=${1:?persona id from personas.json}; APP_SRC=${2:?path to a Simulator .app}
+[ -d "$APP_SRC" ] || { echo "not a .app directory: $APP_SRC" >&2; exit 1; }
+[ ! -d .venv ] || export PATH="$PWD/.venv/bin:$PATH"
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+export AGENT=local MODEL=${MODEL:-thinkingmachines_inkling-2-mini} LLM_BASE_URL=${LLM_BASE_URL:-http://localhost:1234/v1}
+curl -sf -m 5 "$LLM_BASE_URL/models" | grep -q "\"$MODEL\"" || { echo "LM Studio is not serving model '$MODEL' at $LLM_BASE_URL (lms server start; lms load)" >&2; exit 1; }
+command -v axe >/dev/null || { echo "axe missing: brew install cameroncooke/axe/axe" >&2; exit 1; }
+python3 -c "import PIL" 2>/dev/null || { echo "Pillow missing: python3 -m venv .venv && .venv/bin/pip install pillow" >&2; exit 1; }
+
+eval "$(PERSONA=$PERSONA python3 - <<'PY'
+import json, os, shlex
+d = json.load(open("personas.json")); d = d if isinstance(d, list) else d["personas"]
+p = next(x for x in d if x["id"] == os.environ["PERSONA"])
+dev = p.get("device") or {}
+geo = p.get("geo") or [0, 0]
+for k, v in {"SIMULATOR": dev.get("simulator", "iPhone 16 Pro"), "IOS_MAJOR": dev.get("ios", 18),
+             "TEXT_SIZE": dev.get("text_size", "large"), "THEME": dev.get("theme", "light"),
+             "LOCALE": p.get("locale", "en-US"), "GEO": "%s,%s" % tuple(geo)}.items():
+    print("%s=%s" % (k, shlex.quote(str(v))))
+PY
+)"
+
+WORK=$(mktemp -d /tmp/my-testers-run.XXXXXX)
+export TEXT_SIZE THEME LOCALE GEO RUNNER_TEMP=$WORK PERSONA BLOCK_HOSTS="" BRIEF=${BRIEF:-AGENT_BRIEF.md} MULL_TESTERS_LOCAL=1
+export DEVICE="$SIMULATOR (local simulator)"
+rm -rf app && mkdir app && cp -R "$APP_SRC" app/   # run_agent.sh installs the .app found in ./app
+# The Simulator refuses to install Background Assets downloader extensions ("Invalid placeholder
+# attributes"): drop them from this throwaway copy and ad-hoc re-sign.
+for x in app/*.app/PlugIns/*.appex; do
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :EXAppExtensionAttributes:EXExtensionPointIdentifier' "$x/Info.plist" 2>/dev/null)" = com.apple.background-asset-downloader-extension ] \
+    && { echo "removing $x (not installable in the Simulator)"; rm -rf "$x"; DROPPED=1; }
+done
+[ -z "${DROPPED:-}" ] || codesign --force -s - app/*.app
+
+python3 scripts/ios/create_sim.py "$SIMULATOR" "$IOS_MAJOR" > "$WORK/sim.env"
+UDID=$(grep '^UDID=' "$WORK/sim.env" | cut -d= -f2); export UDID
+cleanup() { xcrun simctl shutdown "$UDID" 2>/dev/null || true; xcrun simctl delete "$UDID" 2>/dev/null || true; rm -rf app; }
+trap cleanup EXIT
+xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b >/dev/null
+d() { xcrun simctl spawn "$UDID" defaults write "$@"; }
+d -g AppleLanguages -array "$LOCALE"; d -g AppleLocale -string "${LOCALE/-/_}"
+d -g AppleKeyboards -array "en_US@sw=QWERTY;hw=US"
+for k in KeyboardAutocapitalization KeyboardAutocorrection KeyboardPrediction KeyboardCheckSpelling; do d com.apple.Preferences $k -bool NO; done
+xcrun simctl shutdown "$UDID" && xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b >/dev/null
+open -a Simulator --args -CurrentDeviceUDID "$UDID" 2>/dev/null || true
+export APP_ID=${APP_ID:-com.ishani.mull}
+bash scripts/ios/run_agent.sh
+echo "Results: $PWD/results/$PERSONA (and results/agent-output.json)"

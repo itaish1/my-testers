@@ -77,6 +77,19 @@ This direct command does not provision a phone or apply persona settings. The
 platform `run_agent.sh` scripts and CI apply them. For iOS, the direct loop also
 needs AXe, Pillow and `UDID`/`APP_ID` set for a booted simulator with the app open.
 
+### Local iOS run against a local model (no GitHub Actions)
+
+For a private app, or LM Studio on this Mac, run one persona directly:
+
+```bash
+brew install cameroncooke/axe/axe && python3 -m venv .venv && .venv/bin/pip install pillow
+# build the app for the Simulator (arm64), then:
+bash scripts/run_local_ios.sh noah /path/to/Debug-iphonesimulator/App.app
+```
+
+`MODEL` defaults to `thinkingmachines_inkling-2-mini`; set `MODEL` and `LLM_BASE_URL` to change them.
+Load the model with a large context (at least 32k): screenshots fill a small window quickly.
+
 ### Local server with GitHub Actions
 
 `localhost` in a GitHub-hosted job is the runner itself, not your laptop. Use a
