@@ -4,7 +4,8 @@
 # private app repo is not checked out there.
 # Usage: bash scripts/run_local_ios.sh <persona> <path/to/Simulator/App.app>
 # Env:   MODEL (LM Studio model id, default thinkingmachines_inkling-2-mini)
-#        LLM_BASE_URL (default http://localhost:1234/v1)
+#        LLM_BASE_URL (default http://localhost:1234/v1), MAX_TURNS (default 400; a local model
+#        needs ~1-2 min per turn, so 40 is a sensible first run)
 # Needs: Xcode, axe (brew install cameroncooke/axe/axe), Pillow (.venv or system python).
 set -euo pipefail
 cd "$(dirname "$0")/.."
