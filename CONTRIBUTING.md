@@ -16,9 +16,9 @@ The README exists in seven languages (translations in [i18n/](i18n/)). Change th
 
 ### Other agent CLIs (OpenCode, Codex CLI, Gemini CLI, Goose...)
 
-The agent is one command per platform: the `claude -p` call in [scripts/ios/run_agent.sh](scripts/ios/run_agent.sh) and [scripts/android/run_agent.sh](scripts/android/run_agent.sh). Everything else is plain: the tools are scripts (`screen.py`, `gesture.sh` or `adb`, `type.py`) and the mission is a Markdown brief ([AGENT_BRIEF.md](AGENT_BRIEF.md), or a file of [briefs/](briefs/)).
+The shared dispatcher is [scripts/agent.sh](scripts/agent.sh), called by each platform's `run_agent.sh`. It defaults to Claude Code; `model=openai:<id>` and `model=local:<id>` use [scripts/openai_agent.py](scripts/openai_agent.py). The tools are scripts (`screen.py`, `gesture.sh` or `adb`, `type.py`) and the mission is a Markdown brief ([AGENT_BRIEF.md](AGENT_BRIEF.md), or a file of [briefs/](briefs/)).
 
-A good shape: an `agent` input in [.github/workflows/agent-testers.yml](.github/workflows/agent-testers.yml) (default: Claude Code), and one sourced script that builds the command for each CLI, next to [scripts/llm_env.sh](scripts/llm_env.sh).
+Add new model prefixes to [scripts/agent_config.sh](scripts/agent_config.sh), the shared dispatcher and [scripts/install_agent.sh](scripts/install_agent.sh). The workflow already uses all 25 dispatch inputs; `AGENT` can also be set as a repository variable. Keep Claude Code as the default.
 
 The CLI must be able to run shell commands headless, limited to the tools of the brief (today's allowlist is in `--allowedTools`), read the PNG that `screen.py` writes, write two files under `results/<persona>/`, and stop on its own. [scripts/agent_status.py](scripts/agent_status.py) reads Claude Code's JSON output to say how a run ended: add the new CLI's output there, with tests.
 

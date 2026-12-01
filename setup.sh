@@ -2,7 +2,7 @@
 # One-time setup of a testers repo (run it from the repo you created from this template):
 #  1. creates the key pair that encrypts results (private half stays on this machine)
 #  2. sets the ARTIFACT_PASSPHRASE secret
-#  3. asks for your Claude token (subscription) or API key and stores it as a secret
+#  3. asks for model access and stores the selected key as a secret
 #  4. commits and pushes the public key
 set -euo pipefail
 command -v gh >/dev/null || { echo "Install the GitHub CLI first: https://cli.github.com"; exit 1; }
@@ -28,36 +28,53 @@ if ! grep -qx ARTIFACT_PASSPHRASE <<<"$SECRETS"; then
   openssl rand -hex 32 | gh secret set ARTIFACT_PASSPHRASE
   echo "Secret ARTIFACT_PASSPHRASE set"
 fi
-if ! grep -qxE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY' <<<"$SECRETS"; then
+RUN_ARGS=""
+if grep -qx OPENAI_API_KEY <<<"$SECRETS" && ! grep -qxE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY' <<<"$SECRETS"; then
+  RUN_ARGS="-f model=openai:gpt-4.1"
+fi
+if ! grep -qxE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY' <<<"$SECRETS"; then
   echo
-  echo "Claude access. Either:"
+  echo "Model access:"
   echo "  1) a Claude Pro/Max subscription: run 'claude setup-token' in another terminal and paste the token"
   echo "  2) an Anthropic API key (pay per token)"
+  echo "  3) an OpenAI API key (pay per token)"
+  echo "  4) a local OpenAI-compatible server (LM Studio, Ollama); no hosted key needed"
   CHOICE=""
-  while [ "$CHOICE" != 1 ] && [ "$CHOICE" != 2 ]; do read -rp "Choose 1 or 2: " CHOICE; done
+  while :; do
+    read -rp "Choose 1, 2, 3 or 4: " CHOICE
+    case "$CHOICE" in 1|2|3|4) break ;; esac
+  done
   if [ "$CHOICE" = 1 ]; then
     NAME=CLAUDE_CODE_OAUTH_TOKEN PREFIX=sk-ant-oat KIND="token from claude setup-token"
     command -v claude >/dev/null || echo "Claude Code is not installed here: npm install -g @anthropic-ai/claude-code, then claude setup-token"
-  else
+  elif [ "$CHOICE" = 2 ]; then
     NAME=ANTHROPIC_API_KEY PREFIX=sk-ant-api KIND="Anthropic API key"
+  elif [ "$CHOICE" = 3 ]; then
+    NAME=OPENAI_API_KEY PREFIX=sk- KIND="OpenAI API key"
+    RUN_ARGS="-f model=openai:gpt-4.1"
+  else
+    RUN_ARGS="-f model=local:YOUR_MODEL -f llm_base_url=YOUR_REACHABLE_SERVER/v1"
+    echo "See docs/cheaper-models.md for LM Studio and local runs. GitHub-hosted runners cannot reach your laptop's localhost."
   fi
-  while :; do
-    read -rsp "Paste it (hidden): " VALUE; echo
-    VALUE=$(printf '%s' "$VALUE" | tr -d '[:space:]')
-    if [ -z "$VALUE" ]; then echo "Nothing pasted, try again."; continue; fi
-    case "$VALUE" in "$PREFIX"*) ;; *) echo "Warning: it does not start with $PREFIX, like a $KIND does." ;; esac
-    if [ "$CHOICE" = 2 ] && command -v curl >/dev/null; then
-      # free endpoint, no tokens used; the key goes through stdin, not the command line
-      STATUS=$(printf 'x-api-key: %s\nanthropic-version: 2023-06-01\n' "$VALUE" |
-        curl -s -m 15 -o /dev/null -w '%{http_code}' -H @- https://api.anthropic.com/v1/models || true)
-      if [ "$STATUS" = 401 ] || [ "$STATUS" = 403 ]; then echo "Anthropic refused this key ($STATUS): paste another one."; continue; fi
-      [ "$STATUS" = 200 ] && echo "Key checked with Anthropic."
-    fi
-    break
-  done
-  printf '%s' "$VALUE" | gh secret set "$NAME"
-  unset VALUE
-  echo "Secret $NAME set"
+  if [ "$CHOICE" != 4 ]; then
+    while :; do
+      read -rsp "Paste it (hidden): " VALUE; echo
+      VALUE=$(printf '%s' "$VALUE" | tr -d '[:space:]')
+      if [ -z "$VALUE" ]; then echo "Nothing pasted, try again."; continue; fi
+      case "$VALUE" in "$PREFIX"*) ;; *) echo "Warning: it does not start with $PREFIX, like a $KIND does." ;; esac
+      if [ "$CHOICE" = 2 ] && command -v curl >/dev/null; then
+        # free endpoint, no tokens used; the key goes through stdin, not the command line
+        STATUS=$(printf 'x-api-key: %s\nanthropic-version: 2023-06-01\n' "$VALUE" |
+          curl -s -m 15 -o /dev/null -w '%{http_code}' -H @- https://api.anthropic.com/v1/models || true)
+        if [ "$STATUS" = 401 ] || [ "$STATUS" = 403 ]; then echo "Anthropic refused this key ($STATUS): paste another one."; continue; fi
+        [ "$STATUS" = 200 ] && echo "Key checked with Anthropic."
+      fi
+      break
+    done
+    printf '%s' "$VALUE" | gh secret set "$NAME"
+    unset VALUE
+    echo "Secret $NAME set"
+  fi
 fi
 
 if ! git diff --quiet -- results_public.pem 2>/dev/null || ! git ls-files --error-unmatch results_public.pem >/dev/null 2>&1; then
@@ -67,7 +84,7 @@ fi
 cat <<MSG
 
 Done. Run the demo (2 Android + 2 iOS testers on the demo app, about 20 min):
-  gh workflow run agent-testers.yml
+  gh workflow run agent-testers.yml $RUN_ARGS
 Follow it:
   gh run watch
 Then download and decrypt the reports:

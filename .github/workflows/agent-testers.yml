@@ -57,10 +57,10 @@ on:
         description: "Bug to reproduce instead of exploring: an issue (owner/repo#123 or its URL) or the steps as text. Agents follow it: read it first"
         default: ""
       model:
-        description: "Model: sonnet, opus, haiku (cheapest) or a full Claude id. With llm_base_url, the provider's model name"
+        description: "Claude: sonnet, opus, haiku or full id. OpenAI: openai:gpt-4.1. Local: local:<model-id> (image input + tools). See docs/cheaper-models.md"
         default: sonnet
       llm_base_url:
-        description: "Optional: any Anthropic-compatible API instead of Claude (OpenRouter, DeepSeek, Kimi, GLM...), key in the LLM_API_KEY secret. Quality depends on how well the model reads screenshots and reasons: docs/cheaper-models.md"
+        description: "Optional API base URL. Claude: Anthropic-compatible. OpenAI/local: OpenAI-compatible, including /v1. Custom endpoint key: LLM_API_KEY. See docs/cheaper-models.md"
         default: ""
       block_hosts:
         description: Hosts the app must not reach during tests (analytics, ads), space-separated
@@ -101,8 +101,20 @@ jobs:
       android: ${{ steps.m.outputs.android }}
       ios: ${{ steps.m.outputs.ios }}
       web: ${{ steps.m.outputs.web }}
+      agent: ${{ steps.agent.outputs.agent }}
+      model: ${{ steps.agent.outputs.model }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check agent configuration
+        id: agent
+        env:
+          AGENT: ${{ vars.AGENT || 'claude' }}
+          MODEL: ${{ inputs.model }}
+          LLM_BASE_URL: ${{ inputs.llm_base_url }}
+          REPAIR: ${{ inputs.repair }}
+        run: |
+          source scripts/agent_config.sh
+          printf 'agent=%s\nmodel=%s\n' "$AGENT" "$MODEL" >> "$GITHUB_OUTPUT"
       - name: Check setup
         run: |
           test -s results_public.pem || { echo "::error::results_public.pem is missing: run ./setup.sh first"; exit 1; }
@@ -260,7 +272,9 @@ jobs:
       - name: Decrypt APK
         env: { ARTIFACT_PASSPHRASE: "${{ secrets.ARTIFACT_PASSPHRASE }}" }
         run: openssl enc -d -aes-256-cbc -pbkdf2 -in app.apk.enc -out app.apk -pass env:ARTIFACT_PASSPHRASE
-      - run: pip install -q pillow && npm install -g --silent @anthropic-ai/claude-code
+      - name: Tools (Pillow and selected agent)
+        env: { AGENT: "${{ needs.plan.outputs.agent }}" }
+        run: pip install -q pillow && bash scripts/install_agent.sh
 
       # The emulator resolves DNS through the host (-dns-server 127.0.0.1):
       # dnsmasq answers 0.0.0.0 for blocked hosts, iptables drops their real IPs.
@@ -325,8 +339,8 @@ jobs:
       - name: Emulator + agent
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          ANTHROPIC_API_KEY: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.ANTHROPIC_API_KEY || '' }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ needs.plan.outputs.agent == 'claude' && (inputs.replay_traces == '' || inputs.repair != '') && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ANTHROPIC_API_KEY: ${{ needs.plan.outputs.agent == 'claude' && (inputs.replay_traces == '' || inputs.repair != '') && secrets.ANTHROPIC_API_KEY || '' }}
           PERSONA: ${{ matrix.persona }}
           DEVICE: ${{ matrix.device }}
           FONT_SCALE: ${{ matrix.font_scale }}
@@ -338,8 +352,10 @@ jobs:
           GEO: ${{ matrix.geo }}
           APP_ID: ${{ inputs.app_id }}
           BRIEF: ${{ inputs.bug_report != '' && inputs.brief == 'AGENT_BRIEF.md' && 'briefs/reproduce.md' || inputs.brief }}
-          MODEL: ${{ inputs.model }}
+          AGENT: ${{ needs.plan.outputs.agent }}
+          MODEL: ${{ needs.plan.outputs.model }}
           LLM_BASE_URL: ${{ inputs.llm_base_url }}
+          OPENAI_API_KEY: ${{ needs.plan.outputs.agent == 'openai' && inputs.llm_base_url == '' && inputs.replay_traces == '' && secrets.OPENAI_API_KEY || '' }}
           LLM_API_KEY: ${{ (inputs.replay_traces == '' || inputs.repair != '') && secrets.LLM_API_KEY || '' }}
           BLOCK_HOSTS: ${{ inputs.block_hosts }}
           RECORD_VIDEO: ${{ inputs.record_video }}
@@ -401,11 +417,12 @@ jobs:
           mkdir -p app && tar xzf app-ios.tgz -C app
       - name: Latest Xcode
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
-      - name: Tools (AXe, Pillow, Claude Code)
+      - name: Tools (AXe, Pillow and selected agent)
+        env: { AGENT: "${{ needs.plan.outputs.agent }}" }
         run: |
           brew install -q cameroncooke/axe/axe
           python3 -m pip install -q --break-system-packages pillow
-          npm install -g --silent @anthropic-ai/claude-code
+          bash scripts/install_agent.sh
 
       # The simulator uses the Mac's network: /etc/hosts + pf block the hosts.
       - name: Block analytics and ad hosts
@@ -454,8 +471,8 @@ jobs:
 
       - name: Agent
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ needs.plan.outputs.agent == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ANTHROPIC_API_KEY: ${{ needs.plan.outputs.agent == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
           PERSONA: ${{ matrix.persona }}
           TEXT_SIZE: ${{ matrix.text_size }}
           THEME: ${{ matrix.theme }}
@@ -466,8 +483,10 @@ jobs:
           GEO: ${{ matrix.geo }}
           APP_ID: ${{ inputs.app_id }}
           BRIEF: ${{ inputs.bug_report != '' && inputs.brief == 'AGENT_BRIEF.md' && 'briefs/reproduce.md' || inputs.brief }}
-          MODEL: ${{ inputs.model }}
+          AGENT: ${{ needs.plan.outputs.agent }}
+          MODEL: ${{ needs.plan.outputs.model }}
           LLM_BASE_URL: ${{ inputs.llm_base_url }}
+          OPENAI_API_KEY: ${{ needs.plan.outputs.agent == 'openai' && inputs.llm_base_url == '' && secrets.OPENAI_API_KEY || '' }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           BLOCK_HOSTS: ${{ inputs.block_hosts }}
           RECORD_VIDEO: ${{ inputs.record_video }}
@@ -498,11 +517,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }   # no token in .git/config: the agent reads text the app wrote
-      - name: Tools (Playwright with WebKit and Chromium, Claude Code)
+      - name: Tools (Playwright with WebKit and Chromium, selected agent)
+        env: { AGENT: "${{ needs.plan.outputs.agent }}" }
         run: |
           python3 -m pip install -q playwright==1.58.0 pillow
           python3 -m playwright install --with-deps webkit chromium > /dev/null
-          npm install -g --silent @anthropic-ai/claude-code
+          bash scripts/install_agent.sh
 
       # The browser also blocks these hosts itself (scripts/web/browser.py), but its routes miss the
       # target of a redirect: /etc/hosts and the firewall close that gap, like on the other runners.
@@ -525,8 +545,8 @@ jobs:
       # the tester is told where a link to one of them would have gone.
       - name: Browser + agent
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ needs.plan.outputs.agent == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ANTHROPIC_API_KEY: ${{ needs.plan.outputs.agent == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
           PERSONA: ${{ matrix.persona }}
           DEVICE: ${{ matrix.device }}
           WEB_DEVICE: ${{ matrix.emulate }}
@@ -538,8 +558,10 @@ jobs:
           GEO: ${{ matrix.geo }}
           WEB_URL: ${{ inputs.web_url }}
           BRIEF: ${{ inputs.bug_report != '' && inputs.brief == 'AGENT_BRIEF.md' && 'briefs/reproduce.md' || inputs.brief }}
-          MODEL: ${{ inputs.model }}
+          AGENT: ${{ needs.plan.outputs.agent }}
+          MODEL: ${{ needs.plan.outputs.model }}
           LLM_BASE_URL: ${{ inputs.llm_base_url }}
+          OPENAI_API_KEY: ${{ needs.plan.outputs.agent == 'openai' && inputs.llm_base_url == '' && secrets.OPENAI_API_KEY || '' }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           BLOCK_HOSTS: ${{ inputs.block_hosts }}
           RECORD_VIDEO: ${{ inputs.record_video }}

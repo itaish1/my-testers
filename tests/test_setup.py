@@ -74,6 +74,22 @@ class Setup(unittest.TestCase):
         self.assertIn("someone/testers is private", proc.stdout)
         self.assertEqual((secrets / "CLAUDE_CODE_OAUTH_TOKEN").read_text(), "something-else")
 
+    def test_openai_key_needs_no_claude_and_is_not_printed(self):
+        proc, secrets = self.run_setup("3\nsk-project-private\n")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((secrets / "OPENAI_API_KEY").read_text(), "sk-project-private")
+        self.assertNotIn("sk-project-private", proc.stdout + proc.stderr)
+        self.assertIn("-f model=openai:gpt-4.1", proc.stdout)
+        self.assertFalse((secrets / "CLAUDE_CODE_OAUTH_TOKEN").exists())
+        self.assertFalse((secrets / "curl-args").exists())
+
+    def test_local_setup_needs_no_model_secret(self):
+        proc, secrets = self.run_setup("4\n")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(list(secrets.iterdir()), [])
+        self.assertIn("-f model=local:", proc.stdout)
+        self.assertIn("cannot reach your laptop's localhost", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -109,6 +109,13 @@ class Output(unittest.TestCase):
         self.assertIn("::error title=anna could not sign in to the model API::", out)
         self.assertIn("gh secret set LLM_API_KEY", out)
 
+    def test_openai_auth_hint_and_unknown_cost(self):
+        out, summary = self.run_script({"subtype": "error_during_execution", "is_error": True,
+                                        "result": "API error: 401", "num_turns": 0},
+                                       env={"GITHUB_ACTIONS": "true", "AGENT": "openai"})
+        self.assertIn("gh secret set OPENAI_API_KEY", out)
+        self.assertNotIn("$0.00", summary)
+
     def test_plain_line_on_your_machine(self):
         out, _ = self.run_script({"subtype": "success", "is_error": True, "result": "Credit balance is too low"})
         self.assertEqual(out.strip(), "WARNING: anna: found no API credit")

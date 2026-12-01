@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs inside android-emulator-runner once the emulator is up: checks that
 # blocked hosts are unreachable, applies the persona's phone settings,
-# installs the app and hands the emulator to Claude Code. The agent's output
+# installs the app and hands the emulator to the selected agent. The agent's output
 # goes to results/ (encrypted later), never to the public log.
 set -uo pipefail
+export PLATFORM=android
 adb wait-for-device
 mkdir -p "results/$PERSONA"
 # 1. Blocked hosts must not resolve to a real IP from inside the emulator
@@ -68,7 +69,10 @@ adb logcat -c; sleep 5
 if [ -n "${REPLAY_TRACES:-}" ]; then
   # repair: "3" or "3, public" (scripts/repair.py): proposals of the agent, checked by ecr repair
   REPAIR_N=$(printf '%s' "${REPAIR:-}" | tr -cd '0-9' | cut -c1); case "${REPAIR:-}" in *public*) export PUBLIC_PROPOSALS=true ;; esac
-  [ -n "$REPAIR_N" ] && [ "$REPAIR_N" != 0 ] && { source scripts/llm_env.sh || exit 1; }
+  if [ -n "$REPAIR_N" ] && [ "$REPAIR_N" != 0 ]; then
+    [ "${AGENT:-claude}" = claude ] || { echo "repair currently requires agent=claude" >&2; exit 1; }
+    source scripts/agent.sh || exit 1
+  fi
   python3 scripts/replay_set.py "$REPLAY_TRACES" --persona "$PERSONA" --ecr .ecr --out "results/$PERSONA" \
     --times "${REPLAY_TIMES:-20}" --closed-group "${REPLAY_CLOSED_GROUP:-}" --apk app.apk --repair "${REPAIR_N:-0}" || true   # never fails the run
   echo "Replays finished, $(find "results/$PERSONA" -type f | wc -l) files"
@@ -108,14 +112,14 @@ case "${MAP:-none}" in
     PATH="$PWD/scripts/android/shim:$PATH" python3 scripts/android/crawl.py "results/$PERSONA" --app-id "$APP_ID" --persona "$PERSONA" || true
     BLOCKED=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("blocked", [])))' "results/$PERSONA/findings.json" 2>/dev/null || echo 0)
     if [ "$MAP" = robot+agent ] && [ "$BLOCKED" -gt 0 ]; then
-      source scripts/llm_env.sh || exit 1
+      source scripts/agent.sh || exit 1
       AGENT_DIR="results/$PERSONA/agent"
       mkdir -p "$AGENT_DIR"
       ECR_ACTION_LOG="$PWD/$AGENT_DIR/actions.tsv"; export ECR_ACTION_LOG; : > "$ECR_ACTION_LOG"
       adb shell am force-stop "$APP_ID"; adb shell pm clear "$APP_ID" >/dev/null   # a clean start, as the trace's launchApp
       adb shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 6
-      PATH="$PWD/scripts/android/shim:$PATH" claude -p "Read briefs/map.md and personas.json. A robot with no model already mapped this app: results/$PERSONA/report.md lists the screens it found and, under 'Forms the robot could not pass', the forms where it stopped. Do not map again what it found: go to each of those forms, find what they need to go further (test data only) and map the screens behind them. Your folder is $AGENT_DIR: take screenshots with python3 scripts/android/screen.py $AGENT_DIR NN, and write report.md and findings.json there. PERSONA=$PERSONA PLATFORM=android APP_ID=$APP_ID. $SETTINGS" \
-        --model "${MODEL:-sonnet}" --max-turns 200 --output-format json --allowedTools "$ALLOWED" \
+      PATH="$PWD/scripts/android/shim:$PATH" run_agent "Read briefs/map.md and personas.json. A robot with no model already mapped this app: results/$PERSONA/report.md lists the screens it found and, under 'Forms the robot could not pass', the forms where it stopped. Do not map again what it found: go to each of those forms, find what they need to go further (test data only) and map the screens behind them. Your folder is $AGENT_DIR: take screenshots with python3 scripts/android/screen.py $AGENT_DIR NN, and write report.md and findings.json there. PERSONA=$PERSONA PLATFORM=android APP_ID=$APP_ID. $SETTINGS" \
+        200 "$ALLOWED" \
         > results/agent-output.json 2> results/agent-errors.txt
       CODE=$?
       python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true
@@ -125,12 +129,12 @@ case "${MAP:-none}" in
     fi
     python3 scripts/map_stats.py "results/$PERSONA" --agent-output results/agent-output.json || true ;;
   *)
-    source scripts/llm_env.sh || exit 1
+    source scripts/agent.sh || exit 1
     ECR_ACTION_LOG="$PWD/results/$PERSONA/actions.tsv"
     export ECR_ACTION_LOG
     : > "$ECR_ACTION_LOG"
-    PATH="$PWD/scripts/android/shim:$PATH" claude -p "Read $BRIEF and personas.json, then do the mission until the final report. PERSONA=$PERSONA PLATFORM=android APP_ID=$APP_ID. $SETTINGS Report anything that does not fit this screen (cut text, off-screen buttons, broken layout)." \
-      --model "${MODEL:-sonnet}" --max-turns 400 --output-format json --allowedTools "$ALLOWED" \
+    PATH="$PWD/scripts/android/shim:$PATH" run_agent "Read $BRIEF and personas.json, then do the mission until the final report. PERSONA=$PERSONA PLATFORM=android APP_ID=$APP_ID. $SETTINGS Report anything that does not fit this screen (cut text, off-screen buttons, broken layout)." \
+      400 "$ALLOWED" \
       > results/agent-output.json 2> results/agent-errors.txt
     CODE=$?
     python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true
