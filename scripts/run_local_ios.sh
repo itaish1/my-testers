@@ -35,12 +35,16 @@ export TEXT_SIZE THEME LOCALE GEO RUNNER_TEMP=$WORK PERSONA BLOCK_HOSTS="" BRIEF
 export DEVICE="$SIMULATOR (local simulator)"
 rm -rf app && mkdir app && cp -R "$APP_SRC" app/   # run_agent.sh installs the .app found in ./app
 # The Simulator refuses to install Background Assets downloader extensions ("Invalid placeholder
-# attributes"): drop them from this throwaway copy and ad-hoc re-sign.
+# attributes"): drop them from this throwaway copy, turn off asset packs and ad-hoc re-sign.
 for x in app/*.app/PlugIns/*.appex; do
   [ "$(/usr/libexec/PlistBuddy -c 'Print :EXAppExtensionAttributes:EXExtensionPointIdentifier' "$x/Info.plist" 2>/dev/null)" = com.apple.background-asset-downloader-extension ] \
     && { echo "removing $x (not installable in the Simulator)"; rm -rf "$x"; DROPPED=1; }
 done
-[ -z "${DROPPED:-}" ] || codesign --force -s - app/*.app
+if [ -n "${DROPPED:-}" ]; then
+  # Without the extension the app must not opt into Apple-hosted asset packs (it would crash at launch).
+  for k in BAUsesAppleHosting BAHasManagedAssetPacks; do /usr/libexec/PlistBuddy -c "Delete :$k" app/*.app/Info.plist 2>/dev/null || true; done
+  codesign --force -s - app/*.app
+fi
 
 python3 scripts/ios/create_sim.py "$SIMULATOR" "$IOS_MAJOR" > "$WORK/sim.env"
 UDID=$(grep '^UDID=' "$WORK/sim.env" | cut -d= -f2); export UDID
