@@ -35,6 +35,7 @@ if [ -n "$BID" ] && [ "$BID" != "$APP_ID" ]; then echo "Bundle id read from the 
 export APP_ID
 case "$APP_ID" in ""|*[!A-Za-z0-9._-]*) echo "::error::invalid bundle id from the app or app_id: refusing to launch it"; exit 1 ;; esac
 # MULL_LAUNCH_ARGS: optional launch arguments for the app (word-split), e.g. a test hook that skips sign-in
+python3 -c 'import time; print(time.time())' > "results/$PERSONA/launch-epoch.txt" 2>/dev/null || true   # time zero for scripts/app_metrics.py
 xcrun simctl launch "$UDID" "$APP_ID" ${MULL_LAUNCH_ARGS:-}; sleep 8
 # First capture stores the screen width in points for gesture.sh
 python3 scripts/ios/screen.py "$RUNNER_TEMP/warmup" 00 >/dev/null 2>&1 || true

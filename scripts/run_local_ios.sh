@@ -8,6 +8,8 @@
 #        needs ~1-2 min per turn, so 40 is a sensible first run)
 #        MULL_LAUNCH_ARGS (launch arguments for the app, e.g. -MullTestSkipSignIn for a Mull Simulator build
 #        without Firebase; used for the first launch and the agent's open/relaunch gestures)
+# Output: results/<persona>/{report.md, app-log.ndjson, metrics.json} (metrics from the app's own logs; Simulator timings
+#        run on this Mac and do not represent an iPhone).
 # Needs: Xcode, axe (brew install cameroncooke/axe/axe), Pillow (.venv or system python).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -52,7 +54,13 @@ fi
 
 python3 scripts/ios/create_sim.py "$SIMULATOR" "$IOS_MAJOR" > "$WORK/sim.env"
 UDID=$(grep '^UDID=' "$WORK/sim.env" | cut -d= -f2); export UDID
-cleanup() { xcrun simctl shutdown "$UDID" 2>/dev/null || true; xcrun simctl delete "$UDID" 2>/dev/null || true; rm -rf app; }
+STREAM_PID=""
+cleanup() {
+  # Stop the app-log capture, then turn it into results/<persona>/metrics.json (never fails the run).
+  if [ -n "$STREAM_PID" ]; then sleep 2; kill "$STREAM_PID" 2>/dev/null || true; wait "$STREAM_PID" 2>/dev/null || true; fi
+  [ ! -f "results/$PERSONA/app-log.ndjson" ] || python3 scripts/app_metrics.py "results/$PERSONA" || echo "metrics: parser failed (app-log.ndjson kept)" >&2
+  xcrun simctl shutdown "$UDID" 2>/dev/null || true; xcrun simctl delete "$UDID" 2>/dev/null || true; rm -rf app
+}
 trap cleanup EXIT
 xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b >/dev/null
 d() { xcrun simctl spawn "$UDID" defaults write "$@"; }
@@ -62,5 +70,12 @@ for k in KeyboardAutocapitalization KeyboardAutocorrection KeyboardPrediction Ke
 xcrun simctl shutdown "$UDID" && xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b >/dev/null
 open -a Simulator --args -CurrentDeviceUDID "$UDID" 2>/dev/null || true
 export APP_ID=${APP_ID:-com.ishani.mull}
+# The app's own os_log lines (model load, recording, transcription) go to results/<persona>/app-log.ndjson;
+# scripts/app_metrics.py turns them into metrics.json when the run ends. Started before the app launches.
+mkdir -p "results/$PERSONA" && rm -f "results/$PERSONA/metrics.json" "results/$PERSONA/launch-epoch.txt"
+xcrun simctl spawn "$UDID" log stream --style ndjson --level debug --predicate 'subsystem BEGINSWITH "com.ishani"' \
+  > "results/$PERSONA/app-log.ndjson" 2> "$WORK/log-stream.err" &
+STREAM_PID=$!
+sleep 2
 bash scripts/ios/run_agent.sh
 echo "Results: $PWD/results/$PERSONA (and results/agent-output.json)"
