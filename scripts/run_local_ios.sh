@@ -6,6 +6,8 @@
 # Env:   MODEL (LM Studio model id, default thinkingmachines_inkling-2-mini)
 #        LLM_BASE_URL (default http://localhost:1234/v1), MAX_TURNS (default 400; a local model
 #        needs ~1-2 min per turn, so 40 is a sensible first run)
+#        MULL_LAUNCH_ARGS (launch arguments for the app, e.g. -MullTestSkipSignIn for a Mull Simulator build
+#        without Firebase; used for the first launch and the agent's open/relaunch gestures)
 # Needs: Xcode, axe (brew install cameroncooke/axe/axe), Pillow (.venv or system python).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,6 +34,7 @@ PY
 )"
 
 WORK=$(mktemp -d /tmp/my-testers-run.XXXXXX)
+export MULL_LAUNCH_ARGS=${MULL_LAUNCH_ARGS:-}
 export TEXT_SIZE THEME LOCALE GEO RUNNER_TEMP=$WORK PERSONA BLOCK_HOSTS="" BRIEF=${BRIEF:-AGENT_BRIEF.md} MULL_TESTERS_LOCAL=1
 export DEVICE="$SIMULATOR (local simulator)"
 rm -rf app && mkdir app && cp -R "$APP_SRC" app/   # run_agent.sh installs the .app found in ./app

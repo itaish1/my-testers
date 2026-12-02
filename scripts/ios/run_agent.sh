@@ -34,7 +34,8 @@ BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" 2
 if [ -n "$BID" ] && [ "$BID" != "$APP_ID" ]; then echo "Bundle id read from the app (differs from app_id)"; APP_ID=$BID; fi
 export APP_ID
 case "$APP_ID" in ""|*[!A-Za-z0-9._-]*) echo "::error::invalid bundle id from the app or app_id: refusing to launch it"; exit 1 ;; esac
-xcrun simctl launch "$UDID" "$APP_ID"; sleep 8
+# MULL_LAUNCH_ARGS: optional launch arguments for the app (word-split), e.g. a test hook that skips sign-in
+xcrun simctl launch "$UDID" "$APP_ID" ${MULL_LAUNCH_ARGS:-}; sleep 8
 # First capture stores the screen width in points for gesture.sh
 python3 scripts/ios/screen.py "$RUNNER_TEMP/warmup" 00 >/dev/null 2>&1 || true
 # Optional screen recording, kept in results/ (encrypted like the rest)

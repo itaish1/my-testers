@@ -88,6 +88,7 @@ bash scripts/run_local_ios.sh noah /path/to/Debug-iphonesimulator/App.app
 ```
 
 `MODEL` defaults to `thinkingmachines_inkling-2-mini`; set `MODEL` and `LLM_BASE_URL` to change them.
+`MULL_LAUNCH_ARGS` passes launch arguments to the app (for Mull: `MULL_LAUNCH_ARGS=-MullTestSkipSignIn`).
 Load the model with a large context (at least 32k): screenshots fill a small window quickly.
 
 ### Local server with GitHub Actions

@@ -21,8 +21,8 @@ case "${1:-}" in
   dismiss-sheet) size; axe swipe --start-x $((W / 2)) --start-y $((H / 6)) --end-x $((W / 2)) --end-y $((H * 5 / 6)) --duration 0.6 --udid "$UDID" ;;
   enter) axe key 40 --udid "$UDID" ;;
   home) axe button home --udid "$UDID" ;;
-  open) xcrun simctl launch "$UDID" "$APP_ID" >/dev/null ;;
-  relaunch) xcrun simctl terminate "$UDID" "$APP_ID" >/dev/null 2>&1 || true; sleep 1; xcrun simctl launch "$UDID" "$APP_ID" >/dev/null; sleep 5 ;;
+  open) xcrun simctl launch "$UDID" "$APP_ID" ${MULL_LAUNCH_ARGS:-} >/dev/null ;;
+  relaunch) xcrun simctl terminate "$UDID" "$APP_ID" >/dev/null 2>&1 || true; sleep 1; xcrun simctl launch "$UDID" "$APP_ID" ${MULL_LAUNCH_ARGS:-} >/dev/null; sleep 5 ;;
   url) xcrun simctl openurl "$UDID" "$2" ;;
   *) echo "unknown gesture: ${1:-}"; exit 2 ;;
 esac
