@@ -32,8 +32,7 @@ Per new complete persona report (`results/<p>/report.md` and `findings.json` exi
    - Runs row: `sheets_write_range` / `sheets_append_rows` on tab `Runs` (18 cells);
    - re-sort: `sheets_sort_range` on Findings `A2:M80` by column B ascending, then A ascending (tab sheetId 1513086020);
    - widths/wrap/frozen header are already set on the tabs and persist.
-9. **Local copy**: put the same rows in `rows.json` (`{"findings": [[13 cells]], "runs": [[18 cells]]}`; for a merged row, give the whole updated row and
-   remove the old one first) and run `.venv/bin/python scripts/findings_sheet.py local rows.json` (keeps `results/findings-sheet.csv` sorted).
+9. **Local copy**: put the same rows in `rows.json` (`{"findings": [[13 cells]], "runs": [[18 cells]]}`; for a merged row give the whole updated row: a row with an existing ID replaces the old one) and run `.venv/bin/python scripts/findings_sheet.py local rows.json` (keeps `results/findings-sheet.csv` sorted).
 10. Do not touch `results/<p>/` of a persona that is still running; wait for its `report.md` + `findings.json`.
 
 Not measurable yet (no log line in the app): app first screen, recording start, LLM/summary model load. Metrics columns say so.

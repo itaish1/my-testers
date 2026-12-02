@@ -94,7 +94,9 @@ def local(rows_file):
     new = json.loads(Path(rows_file).read_text())
     path = RES / "findings-sheet.csv"
     top, finds, runs, notes, hdrs = sections(path)
-    finds = sorted(finds + new.get("findings", []), key=lambda r: (int(r[1]), r[0]))
+    for r in new.get("findings", []):   # a row with an existing ID replaces it (merged finding)
+        finds = [x for x in finds if x[0] != r[0]] + [r]
+    finds = sorted(finds, key=lambda r: (int(r[1]), r[0]))
     for r in new.get("runs", []):
         runs = [x for x in runs if x[0] != r[0]] + [r]
     out = io.StringIO(); w = csv.writer(out, lineterminator="\n")
