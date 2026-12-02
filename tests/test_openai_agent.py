@@ -172,12 +172,37 @@ class ToolsAndLoop(unittest.TestCase):
         client.complete.return_value = reply(text="done")
         result = agent.explore(client, self.device, "mission", 2)
         self.assertEqual(result["subtype"], "error_max_turns")
-        self.assertEqual(client.complete.call_count, 2)
+        # 2 exploration turns, then 4 report-only turns; the model never writes, so a labelled fallback does.
+        self.assertEqual(client.complete.call_count, 6)
+        self.assertTrue(result["report_fallback"])
+        self.assertTrue((self.device.out / "findings.json").is_file())
+        self.assertIn("Incomplete run", (self.device.out / "report.md").read_text())
+
+    def test_last_turns_are_reserved_for_the_report(self):
+        client = Mock(model="local-vision")
+        offered = []
+        def complete(messages, tools):
+            offered.append([t["function"]["name"] for t in tools])
+            n = len(offered)
+            if n <= 2:
+                return reply(call("screen"))
+            return reply(
+                call("write_file", path="results/anna/report.md", content="# report"),
+            ) if n == 3 else reply(
+                call("write_file", path="results/anna/findings.json", content='{"score": 5, "issues": []}'))
+        client.complete.side_effect = complete
+        with patch.object(self.device, "run", side_effect=self.fake_run):
+            result = agent.explore(client, self.device, "mission", agent.REPORT_TURNS + 2)
+        self.assertIn("gesture", offered[0])
+        self.assertEqual(offered[2], ["read_file", "write_file"])  # turn 3 is inside the reserve
+        self.assertTrue(self.device.reports_complete())
+        self.assertFalse(result["is_error"])
 
     def test_multiple_device_actions_are_refused_until_image_is_seen(self):
         client = Mock(model="local-vision")
         client.complete.return_value = reply(call("gesture", action="back", args=[]), call("type_text", text="skip"))
-        with patch.object(self.device, "execute", return_value=("done", [])) as execute:
+        with patch.object(self.device, "execute", return_value=("done", [])) as execute, \
+                patch.object(agent, "write_report", return_value=False), patch.object(agent, "fallback_report"):
             agent.explore(client, self.device, "mission", 1)
         self.assertEqual(execute.call_count, 1)
 

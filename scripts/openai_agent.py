@@ -55,14 +55,14 @@ class Client:
         self.opener = urllib.request.build_opener(NoRedirect)
 
     def complete(self, messages, tools):
-        body = json.dumps({"model": self.model, "messages": messages, "tools": tools}).encode("utf-8")
+        body = json.dumps({"model": self.model, "messages": messages, "tools": tools, "max_tokens": 8192}).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if self.key:
             headers["Authorization"] = "Bearer " + self.key
         for attempt in range(3):
             try:
                 req = urllib.request.Request(self.url, body, headers)
-                with self.opener.open(req, timeout=180) as response:
+                with self.opener.open(req, timeout=600) as response:
                     return json.load(response)
             except urllib.error.HTTPError as error:
                 # Bodies may echo app text or credentials. Only fixed labels leave this method.
@@ -74,6 +74,10 @@ class Client:
                     raise AgentError("insufficient_quota") from None
                 raise AgentError("API error: %d" % error.code) from None
             except (urllib.error.URLError, TimeoutError, OSError):
+                # A slow local model can exceed one timeout: retry once before giving up.
+                if attempt < 1:
+                    time.sleep(5)
+                    continue
                 raise AgentError("could not reach the model API") from None
             except ValueError:
                 raise AgentError("model API returned invalid JSON") from None
@@ -263,6 +267,51 @@ both report.md and findings.json. Aim for the brief's action budget.
 """
 
 
+REPORT_TURNS = 6  # the last turns of the budget are reserved for the report
+REPORT_TOOLS = [t for t in TOOLS if t["function"]["name"] in ("read_file", "write_file")]
+REPORT_NOTE = ("Time is up: stop testing now. Write the final report.md and findings.json with write_file "
+               "(findings.json: {\"score\": N, \"issues\": [...]}) from what you have seen so far, "
+               "then finish. Do not call any other tool.")
+
+
+def fallback_report(device, why):
+    """Last resort so a run never ends without files: say plainly that the agent did not write them."""
+    shots = sorted(p.name for p in device.out.glob("*.png"))
+    if "report.md" not in device.written or not (device.out / "report.md").is_file():
+        (device.out / "report.md").write_text(
+            "# Incomplete run (no report from the agent)\n\nThe tester model did not write its own report: %s.\n"
+            "It took %d screenshots (%s). Review them in this folder.\n" % (why, len(shots), ", ".join(shots)),
+            encoding="utf-8")
+        device.written.add("report.md")
+    if "findings.json" not in device.written or not (device.out / "findings.json").is_file():
+        (device.out / "findings.json").write_text(json.dumps({"score": 0, "incomplete": True, "issues": []}), encoding="utf-8")
+        device.written.add("findings.json")
+
+
+def write_report(client, device, messages, usage, turns=4):
+    """Report-only turns: only write_file/read_file are offered."""
+    messages.append({"role": "user", "content": REPORT_NOTE})
+    for _ in range(turns):
+        if device.reports_complete():
+            return True
+        response = client.complete(messages, REPORT_TOOLS)
+        for source, target in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
+            usage[target] += int((response.get("usage") or {}).get(source, 0) or 0)
+        message = response["choices"][0]["message"]
+        calls = message.get("tool_calls") or []
+        messages.append({"role": "assistant", "content": message.get("content"), **({"tool_calls": calls} if calls else {})})
+        if not calls:
+            messages.append({"role": "user", "content": REPORT_NOTE})
+            continue
+        for call in calls:
+            try:
+                text, _ = device.execute(call["function"]["name"], json.loads(call["function"]["arguments"]))
+            except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+                text = "Tool failed or arguments were refused. Use write_file with report.md and findings.json."
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": text})
+    return device.reports_complete()
+
+
 def explore(client, device, prompt, max_turns):
     messages = [{"role": "system", "content": SYSTEM + "\nOutput folder: " + str(device.out.relative_to(device.root))},
                 {"role": "user", "content": prompt}]
@@ -271,7 +320,10 @@ def explore(client, device, prompt, max_turns):
               "usage": usage, "agent": "openai-compatible", "modelUsage": {client.model: {}}}
     try:
         for turn in range(max_turns):
-            response = client.complete(messages, TOOLS)
+            reserve = max_turns > REPORT_TURNS and turn >= max_turns - REPORT_TURNS
+            if reserve and turn == max_turns - REPORT_TURNS:
+                messages.append({"role": "user", "content": REPORT_NOTE})
+            response = client.complete(messages, REPORT_TOOLS if reserve else TOOLS)
             result["num_turns"] = turn + 1
             for source, target in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
                 count = (response.get("usage") or {}).get(source, 0) or 0
@@ -320,6 +372,20 @@ def explore(client, device, prompt, max_turns):
         result.update(subtype="error_during_execution", is_error=True, result=str(error))
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         result.update(subtype="error_during_execution", is_error=True, result="invalid model API response")
+    if device.reports_complete():
+        if result["subtype"] == "error_max_turns":
+            result.update(is_error=False, subtype="success", ended_by="max_turns")
+    else:
+        # Cap reached or the model failed: one more try to get a real report, then a labelled fallback.
+        try:
+            write_report(client, device, messages, usage)
+        except (AgentError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            pass
+        if device.reports_complete():
+            result.update(is_error=False, ended_by=result["subtype"], subtype="success")
+        else:
+            fallback_report(device, result.get("result") or result["subtype"])
+            result["report_fallback"] = True
     result["modelUsage"][client.model] = {"inputTokens": usage["input_tokens"], "outputTokens": usage["output_tokens"]}
     return result
 
